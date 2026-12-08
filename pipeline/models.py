@@ -174,12 +174,16 @@ class DriverStandingRow:
     team_name: str
     team_color_hex: str
     headshot_url: str | None = None
+    poles: int = 0
+    podiums: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "position": self.position,
             "points": self.points,
             "wins": self.wins,
+            "poles": self.poles,
+            "podiums": self.podiums,
             "driverId": self.driver_id,
             "code": self.code,
             "number": self.number,

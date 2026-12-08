@@ -337,6 +337,30 @@ def fetch_season_podiums(http: F1HttpClient, season: int) -> dict[int, list[dict
     return podiums
 
 
+def fetch_season_poles(http: F1HttpClient, season: int) -> dict[str, int]:
+    """Count Qualifying P1 (pole positions) per driver code for `season` in 1 tiny request."""
+    data = http.get_json(
+        SOURCE,
+        f"{BASE_URL}/{season}/qualifying/1.json",
+        params={"limit": 100},
+        min_interval_sec=PACE_SEC,
+        allow_404=True,
+    )
+    if not data:
+        return {}
+    counts: dict[str, int] = {}
+    races = data.get("MRData", {}).get("RaceTable", {}).get("Races", [])
+    for r in races:
+        q_list = r.get("QualifyingResults", [])
+        if not q_list:
+            continue
+        drv = q_list[0].get("Driver", {})
+        code = str(drv.get("code") or drv.get("familyName", "???")[:3]).upper()
+        if code:
+            counts[code] = counts.get(code, 0) + 1
+    return counts
+
+
 def fetch_driver_metadata(http: F1HttpClient, season: int) -> list[DriverMeta]:
     data = http.get_json(
         SOURCE,

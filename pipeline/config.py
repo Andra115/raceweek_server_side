@@ -132,6 +132,38 @@ CIRCUIT_ID_ALIASES: dict[str, str] = {
     "turkey": "istanbul",
 }
 
+# Canonical full track names (used when backup schedule feeds only provide a city/locality)
+CIRCUIT_DISPLAY_NAMES: dict[str, str] = {
+    "albert_park": "Albert Park Circuit",
+    "americas": "Circuit of the Americas",
+    "bahrain": "Bahrain International Circuit",
+    "baku": "Baku City Circuit",
+    "catalunya": "Circuit de Barcelona-Catalunya",
+    "hungaroring": "Hungaroring",
+    "imola": "Autodromo Enzo e Dino Ferrari",
+    "interlagos": "Interlagos Circuit",
+    "istanbul": "Istanbul Park",
+    "jeddah": "Jeddah Corniche Circuit",
+    "losail": "Lusail International Circuit",
+    "madring": "Circuito de Madring",
+    "marina_bay": "Marina Bay Street Circuit",
+    "miami": "Miami International Autodrome",
+    "monaco": "Circuit de Monaco",
+    "monza": "Autodromo Nazionale Monza",
+    "portimao": "Algarve International Circuit",
+    "red_bull_ring": "Red Bull Ring",
+    "rodriguez": "Autódromo Hermanos Rodríguez",
+    "sepang": "Sepang International Circuit",
+    "shanghai": "Shanghai International Circuit",
+    "silverstone": "Silverstone Circuit",
+    "spa": "Circuit de Spa-Francorchamps",
+    "suzuka": "Suzuka Circuit",
+    "vegas": "Las Vegas Strip Circuit",
+    "villeneuve": "Circuit Gilles Villeneuve",
+    "yas_marina": "Yas Marina Circuit",
+    "zandvoort": "Circuit Zandvoort",
+}
+
 # Static 2026 baseline driver fallback (used ONLY if OpenF1 + F1 LiveTiming + Jolpica all fail)
 STATIC_DRIVER_FALLBACK: dict[str, dict] = {
     "VER": {"number": 3, "givenName": "Max", "familyName": "Verstappen", "teamId": "red_bull", "teamName": "Red Bull", "teamColorHex": "#3671C6"},

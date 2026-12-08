@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..config import normalize_circuit_id
+from ..config import CIRCUIT_DISPLAY_NAMES, normalize_circuit_id
 from ..http_client import F1HttpClient
 from ..models import CircuitInfo, RaceWeekend
 from . import build_session_info
@@ -113,9 +113,10 @@ def fetch_season_schedule(http: F1HttpClient, year: int) -> tuple[int, list[Race
         name = str(r.get("name") or "")
         location = str(r.get("location") or "")
         country = _resolve_country(location, name)
+        circuit_id = normalize_circuit_id(None, location, country)
         circuit = CircuitInfo(
-            id=normalize_circuit_id(None, location, country),
-            name=location or name,
+            id=circuit_id,
+            name=CIRCUIT_DISPLAY_NAMES.get(circuit_id, location or name),
             locality=location,
             country=country,
             lat=_to_float(r.get("latitude")),

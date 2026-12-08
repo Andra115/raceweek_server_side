@@ -378,9 +378,12 @@ def _enrich_standings(
     bundle: StandingsBundle,
     by_code: dict[str, DriverMeta],
     by_number: dict[int, DriverMeta],
+    poles_by_code: dict[str, int],
+    podiums_by_code: dict[str, int],
 ) -> StandingsBundle:
     for d in bundle.drivers:
-        meta = by_code.get(d.code.upper()) or (by_number.get(d.number) if d.number is not None else None)
+        code_upper = d.code.upper()
+        meta = by_code.get(code_upper) or (by_number.get(d.number) if d.number is not None else None)
         if meta:
             if d.number is None:
                 d.number = meta.number
@@ -403,6 +406,8 @@ def _enrich_standings(
             d.team_name,
             None if d.team_color_hex == "#888888" else d.team_color_hex,
         )
+        d.poles = poles_by_code.get(code_upper, d.poles)
+        d.podiums = max(d.wins, podiums_by_code.get(code_upper, d.podiums))
     return bundle
 
 
@@ -455,6 +460,8 @@ def _fetch_standings_waterfall(
     by_number: dict[int, DriverMeta],
     prev_standings: dict[str, Any] | None,
     warnings: list[str],
+    poles_by_code: dict[str, int],
+    podiums_by_code: dict[str, int],
 ) -> dict[str, Any]:
     candidates: list[StandingsBundle] = []
 
@@ -477,7 +484,7 @@ def _fetch_standings_waterfall(
 
     best = choose_best_standings(candidates, prev_standings, season)
     if best:
-        best = _enrich_standings(best, by_code, by_number)
+        best = _enrich_standings(best, by_code, by_number, poles_by_code, podiums_by_code)
         # Backfill constructors from Jolpica/previous if fast source only had drivers
         if not best.constructors:
             for c in candidates:
@@ -786,14 +793,38 @@ def build_site(
                 }
             )
 
-        # 6. Championship Standings Waterfall
+        # 6. Championship Standings Waterfall + Season Poles & Podiums counts
         # If the new season hasn't completed Round 1 yet, keep showing the just-finished
-        # season's final championship standings so Driver Card widgets keep real points!
+        # season's final championship standings so Driver Card widgets keep real stats!
         standings_season = season
         standings_completed_rounds = completed_rounds
         if completed_rounds == 0 and standings_fallback_season is not None:
             standings_season = standings_fallback_season
             standings_completed_rounds = prev_season_finale.round if prev_season_finale else 24
+
+        # Compute season podiums & poles for `standings_season`
+        standings_podiums_map = (
+            podiums
+            if standings_season == season
+            else jolpica.fetch_season_podiums(http, standings_season)
+        )
+        podiums_by_code: dict[str, int] = {}
+        for rnd_podium in standings_podiums_map.values():
+            for entry in rnd_podium:
+                code = str(entry.get("driverCode") or "").upper()
+                if code:
+                    podiums_by_code[code] = podiums_by_code.get(code, 0) + 1
+
+        poles_by_code = jolpica.fetch_season_poles(http, standings_season)
+
+        # If active race's QUALI is already provisional/official and not yet counted by Jolpica,
+        # include it when `standings_season == season`.
+        if standings_season == season:
+            active_quali = next((s for s in active.sessions if s.key == "QUALI"), None)
+            if active_quali and active_quali.results and active.round > sum(poles_by_code.values()):
+                pole_code = active_quali.results[0].driver_code.upper()
+                if pole_code:
+                    poles_by_code[pole_code] = poles_by_code.get(pole_code, 0) + 1
 
         standings_payload = _fetch_standings_waterfall(
             http,
@@ -803,6 +834,8 @@ def build_site(
             by_number,
             prev_standings,
             warnings,
+            poles_by_code=poles_by_code,
+            podiums_by_code=podiums_by_code,
         )
 
         # 7. Assemble v1 payloads

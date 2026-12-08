@@ -44,6 +44,21 @@ def _monday_rollover_utc(race_end: datetime) -> datetime:
     return max(monday_midnight, min_finish_buffer)
 
 
+def is_season_finished(weekends: list[RaceWeekend], now: datetime) -> bool:
+    """Return True if even the final round of `weekends` has passed its Monday rollover."""
+    if not weekends:
+        return False
+    last = weekends[-1]
+    race_sess = next((s for s in last.sessions if s.key == "RACE"), None)
+    if race_sess:
+        end_dt = parse_utc(race_sess.end_time_estimate_utc) or parse_utc(race_sess.start_time_utc)
+    else:
+        end_dt = parse_utc(f"{last.date_end}T16:00:00Z")
+    if end_dt is None:
+        return False
+    return now >= _monday_rollover_utc(end_dt)
+
+
 def select_active_weekend(weekends: list[RaceWeekend], now: datetime) -> RaceWeekend:
     """Pick the active/upcoming RaceWeekend.
 

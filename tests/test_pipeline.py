@@ -10,6 +10,7 @@ from pipeline.merger import (
     choose_best_standings,
     compute_next_refresh_hint_seconds,
     hydrate_previous_session_results,
+    is_season_finished,
     merge_session_result,
     select_active_weekend,
 )
@@ -159,7 +160,10 @@ class TestMonotonicMerger(unittest.TestCase):
         self.assertEqual(select_active_weekend([r1, r2], datetime(2026, 3, 8, 22, 0, tzinfo=timezone.utc)).round, 1)
         # Monday 00:05 UTC after R1 -> rolls over to R2!
         self.assertEqual(select_active_weekend([r1, r2], datetime(2026, 3, 9, 0, 5, tzinfo=timezone.utc)).round, 2)
-        # Long after season ends -> stays on final round R2
+        self.assertFalse(is_season_finished([r1, r2], datetime(2026, 3, 15, 18, 0, tzinfo=timezone.utc)))
+        # Monday after final round R2 -> season is finished (triggers rollover to next season if available)
+        self.assertTrue(is_season_finished([r1, r2], datetime(2026, 3, 16, 0, 5, tzinfo=timezone.utc)))
+        # Long after season ends -> stays on final round R2 when no next season passed
         self.assertEqual(select_active_weekend([r1, r2], datetime(2026, 12, 20, 0, 0, tzinfo=timezone.utc)).round, 2)
 
     def test_standings_prefers_fresher_points_then_jolpica_on_tie(self) -> None:

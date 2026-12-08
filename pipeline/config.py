@@ -120,9 +120,16 @@ CIRCUIT_ID_ALIASES: dict[str, str] = {
     "las vegas": "vegas",
     "lusail": "losail",
     "losail": "losail",
+    "doha": "losail",
     "qatar": "losail",
     "yas marina": "yas_marina",
     "abu dhabi": "yas_marina",
+    "portimao": "portimao",
+    "portimão": "portimao",
+    "algarve": "portimao",
+    "portugal": "portimao",
+    "istanbul": "istanbul",
+    "turkey": "istanbul",
 }
 
 # Static 2026 baseline driver fallback (used ONLY if OpenF1 + F1 LiveTiming + Jolpica all fail)

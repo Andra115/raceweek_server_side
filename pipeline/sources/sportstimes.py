@@ -15,6 +15,74 @@ from . import build_session_info
 SOURCE = "sportstimes"
 RAW_URL_TEMPLATE = "https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/{year}.json"
 
+# Maps sportstimes race name / location -> clean canonical country name
+_COUNTRY_MAP: dict[str, str] = {
+    "sakhir": "Bahrain",
+    "bahrain": "Bahrain",
+    "jeddah": "Saudi Arabia",
+    "saudi arabian": "Saudi Arabia",
+    "saudi arabia": "Saudi Arabia",
+    "melbourne": "Australia",
+    "australian": "Australia",
+    "suzuka": "Japan",
+    "japanese": "Japan",
+    "shanghai": "China",
+    "chinese": "China",
+    "miami": "USA",
+    "austin": "USA",
+    "las vegas": "USA",
+    "united states": "USA",
+    "montreal": "Canada",
+    "canadian": "Canada",
+    "monte carlo": "Monaco",
+    "monaco": "Monaco",
+    "portimao": "Portugal",
+    "portimão": "Portugal",
+    "portuguese": "Portugal",
+    "silverstone": "UK",
+    "british": "UK",
+    "spielberg": "Austria",
+    "austrian": "Austria",
+    "spa-francorchamps": "Belgium",
+    "belgian": "Belgium",
+    "budapest": "Hungary",
+    "hungarian": "Hungary",
+    "zandvoort": "Netherlands",
+    "dutch": "Netherlands",
+    "monza": "Italy",
+    "imola": "Italy",
+    "italian": "Italy",
+    "emilia romagna": "Italy",
+    "madrid": "Spain",
+    "barcelona": "Spain",
+    "spanish": "Spain",
+    "baku": "Azerbaijan",
+    "azerbaijan": "Azerbaijan",
+    "istanbul": "Turkey",
+    "turkish": "Turkey",
+    "singapore": "Singapore",
+    "mexico city": "Mexico",
+    "mexican": "Mexico",
+    "sao paulo": "Brazil",
+    "são paulo": "Brazil",
+    "brazilian": "Brazil",
+    "doha": "Qatar",
+    "lusail": "Qatar",
+    "qatar": "Qatar",
+    "yas marina": "UAE",
+    "abu dhabi": "UAE",
+    "sepang": "Malaysia",
+    "malaysian": "Malaysia",
+}
+
+
+def _resolve_country(location: str, race_name: str) -> str:
+    for candidate in (location, race_name):
+        key = candidate.strip().lower().replace(" grand prix", "").strip()
+        if key in _COUNTRY_MAP:
+            return _COUNTRY_MAP[key]
+    return race_name.replace(" Grand Prix", "").strip() or location
+
 
 def _to_float(val: Any) -> float | None:
     try:
@@ -44,12 +112,12 @@ def fetch_season_schedule(http: F1HttpClient, year: int) -> tuple[int, list[Race
             continue
         name = str(r.get("name") or "")
         location = str(r.get("location") or "")
-        slug = str(r.get("slug") or "")
+        country = _resolve_country(location, name)
         circuit = CircuitInfo(
-            id=normalize_circuit_id(slug, location, name),
+            id=normalize_circuit_id(None, location, country),
             name=location or name,
             locality=location,
-            country=name,
+            country=country,
             lat=_to_float(r.get("latitude")),
             lng=_to_float(r.get("longitude")),
         )

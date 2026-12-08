@@ -30,6 +30,7 @@ from .merger import (
     compute_next_refresh_hint_seconds,
     compute_time_status,
     hydrate_previous_session_results,
+    is_season_finished,
     merge_session_result,
     select_active_weekend,
 )
@@ -558,6 +559,23 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def _fetch_schedule_live_only(
+    http: F1HttpClient,
+    target_season: int,
+) -> tuple[int, list[RaceWeekend], str] | None:
+    """Try live schedule sources for `target_season` without throwing or falling back to cache."""
+    for name, fn in (
+        ("jolpica", jolpica.fetch_season_schedule),
+        ("sportstimes", sportstimes.fetch_season_schedule),
+        ("f1_livetiming", f1_livetiming.fetch_season_schedule),
+        ("f1api_dev", f1api_dev.fetch_season_schedule),
+    ):
+        res = fn(http, target_season)
+        if res and res[1]:
+            return res[0], res[1], name
+    return None
+
+
 def _build_previous_race_summary(
     http: F1HttpClient,
     weekends: list[RaceWeekend],
@@ -566,20 +584,26 @@ def _build_previous_race_summary(
     by_code: dict[str, DriverMeta],
     by_number: dict[int, DriverMeta],
     now: datetime,
+    prev_season_finale: RaceWeekend | None = None,
 ) -> dict[str, Any] | None:
     """Provide the immediately preceding round's session top-3 results so widgets can
-    keep displaying them from Monday until Day 1 of the next race weekend."""
-    if active.round <= 1:
-        return None
-    prev_round_num = active.round - 1
-    prev_weekend = next((w for w in weekends if w.round == prev_round_num), None)
+    keep displaying them from Monday until Day 1 of the next race weekend.
+    Supports cross-season rollover (e.g. 2027 R1 carrying 2026 finale results!)."""
+    if active.round > 1:
+        prev_weekend = next((w for w in weekends if w.round == active.round - 1), None)
+    else:
+        prev_weekend = prev_season_finale
+
     if prev_weekend is None:
         return None
 
-    # 1. Fast path: we just rolled over from Round N-1 -> capture its sessions directly from prev_current!
+    prev_season_num = prev_weekend.season
+    prev_round_num = prev_weekend.round
+
+    # 1. Fast path: we just rolled over from prev_weekend -> capture its sessions directly from prev_current!
     if (
         isinstance(prev_current, dict)
-        and prev_current.get("season") == active.season
+        and prev_current.get("season") == prev_season_num
         and prev_current.get("round") == prev_round_num
         and prev_current.get("sessions")
     ):
@@ -594,18 +618,18 @@ def _build_previous_race_summary(
         ]
         if any(s["top3"] for s in sessions_out):
             return {
-                "season": active.season,
+                "season": prev_season_num,
                 "round": prev_round_num,
                 "raceName": prev_current.get("raceName", prev_weekend.race_name),
                 "sessions": sessions_out,
             }
 
-    # 2. Already on Round N and prev_current already carries valid previousRace for Round N-1 -> reuse it!
+    # 2. Already on active round and prev_current already carries valid previousRace -> reuse it!
     if isinstance(prev_current, dict):
         cached_prev = prev_current.get("previousRace")
         if (
             isinstance(cached_prev, dict)
-            and cached_prev.get("season") == active.season
+            and cached_prev.get("season") == prev_season_num
             and cached_prev.get("round") == prev_round_num
             and cached_prev.get("sessions")
             and any(s.get("top3") for s in cached_prev["sessions"] if isinstance(s, dict))
@@ -629,7 +653,7 @@ def _build_previous_race_summary(
     ]
     if any(s["top3"] for s in sessions_out):
         return {
-            "season": active.season,
+            "season": prev_season_num,
             "round": prev_round_num,
             "raceName": prev_weekend.race_name,
             "sessions": sessions_out,
@@ -654,13 +678,33 @@ def build_site(
         prev_standings = _load_previous_json(http, "standings.json", prev_dir, pages_base_url)
         prev_season = _load_previous_json(http, "season.json", prev_dir, pages_base_url)
 
-        # 1. Schedule
+        # 1. Schedule (with automatic cross-year rollover once the final GP passes its Monday rollover!)
         season, weekends, schedule_source = _fetch_schedule_waterfall(
             http, target_season, prev_season, warnings
         )
+        prev_season_finale: RaceWeekend | None = None
+        standings_fallback_season: int | None = None
 
-        # 2. Driver Metadata Registry
-        by_code, by_number, meta_source = _build_driver_registry(http, season, warnings)
+        if season_override is None and is_season_finished(weekends, now):
+            next_year = season + 1
+            next_sched = _fetch_schedule_live_only(http, next_year)
+            if next_sched is not None:
+                prev_season_finale = weekends[-1]
+                standings_fallback_season = season
+                season, weekends, schedule_source = next_sched
+        elif season_override is None and weekends:
+            # Early in a new calendar year before Round 1 starts: fetch previous season's finale
+            # so `previousRace` and off-season standings remain populated!
+            first_start = parse_utc(f"{weekends[0].date_start}T00:00:00Z")
+            if first_start is not None and now < first_start:
+                standings_fallback_season = season - 1
+                prev_year_sched = _fetch_schedule_live_only(http, season - 1)
+                if prev_year_sched is not None and prev_year_sched[1]:
+                    prev_season_finale = prev_year_sched[1][-1]
+
+        # 2. Driver Metadata Registry (use previous season for Jolpica metadata if new season hasn't raced yet)
+        meta_query_season = standings_fallback_season or season
+        by_code, by_number, meta_source = _build_driver_registry(http, meta_query_season, warnings)
 
         # 3. Select active race weekend & hydrate cached results (same season+round only)
         active = select_active_weekend(weekends, now)
@@ -673,7 +717,14 @@ def build_site(
 
         # Preserve previous round's top-3 so widgets can show them Mon -> Day 1 of next weekend
         previous_race_summary = _build_previous_race_summary(
-            http, weekends, active, prev_current, by_code, by_number, now
+            http,
+            weekends,
+            active,
+            prev_current,
+            by_code,
+            by_number,
+            now,
+            prev_season_finale=prev_season_finale,
         )
 
         # Ensure every session without results has up-to-date time status
@@ -736,10 +787,18 @@ def build_site(
             )
 
         # 6. Championship Standings Waterfall
+        # If the new season hasn't completed Round 1 yet, keep showing the just-finished
+        # season's final championship standings so Driver Card widgets keep real points!
+        standings_season = season
+        standings_completed_rounds = completed_rounds
+        if completed_rounds == 0 and standings_fallback_season is not None:
+            standings_season = standings_fallback_season
+            standings_completed_rounds = prev_season_finale.round if prev_season_finale else 24
+
         standings_payload = _fetch_standings_waterfall(
             http,
-            season,
-            completed_rounds,
+            standings_season,
+            standings_completed_rounds,
             by_code,
             by_number,
             prev_standings,

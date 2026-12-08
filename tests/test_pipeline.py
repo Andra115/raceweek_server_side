@@ -155,10 +155,10 @@ class TestMonotonicMerger(unittest.TestCase):
             date_end="2026-03-15",
             sessions=[SessionInfo("RACE", "RACE", "Race", "2026-03-15T07:00:00Z", "2026-03-15T09:00:00Z")],
         )
-        # 5 hours after R1 ends -> still shows R1 (hold window is 18h)
-        self.assertEqual(select_active_weekend([r1, r2], datetime(2026, 3, 8, 11, 0, tzinfo=timezone.utc)).round, 1)
-        # 24 hours after R1 ends -> rolls over to R2
-        self.assertEqual(select_active_weekend([r1, r2], datetime(2026, 3, 9, 6, 0, tzinfo=timezone.utc)).round, 2)
+        # Sunday evening after R1 ends -> still shows R1
+        self.assertEqual(select_active_weekend([r1, r2], datetime(2026, 3, 8, 22, 0, tzinfo=timezone.utc)).round, 1)
+        # Monday 00:05 UTC after R1 -> rolls over to R2!
+        self.assertEqual(select_active_weekend([r1, r2], datetime(2026, 3, 9, 0, 5, tzinfo=timezone.utc)).round, 2)
         # Long after season ends -> stays on final round R2
         self.assertEqual(select_active_weekend([r1, r2], datetime(2026, 12, 20, 0, 0, tzinfo=timezone.utc)).round, 2)
 

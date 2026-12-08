@@ -30,17 +30,30 @@ def compute_time_status(session: SessionInfo, now: datetime) -> str:
     return "pending"
 
 
+def _monday_rollover_utc(race_end: datetime) -> datetime:
+    """Return Monday 00:00 UTC following `race_end` (and at least 2h after `race_end`
+    in case a late Americas race finishes past Sunday midnight UTC)."""
+    days_until_monday = (7 - race_end.weekday()) % 7
+    if days_until_monday == 0:
+        # Already Monday UTC: roll over once the race has had 2h buffer
+        monday_midnight = race_end.replace(hour=0, minute=0, second=0, microsecond=0)
+    else:
+        monday_date = (race_end + timedelta(days=days_until_monday)).date()
+        monday_midnight = datetime(monday_date.year, monday_date.month, monday_date.day, tzinfo=race_end.tzinfo)
+    min_finish_buffer = race_end + timedelta(hours=2)
+    return max(monday_midnight, min_finish_buffer)
+
+
 def select_active_weekend(weekends: list[RaceWeekend], now: datetime) -> RaceWeekend:
     """Pick the active/upcoming RaceWeekend.
 
-    Keeps the just-finished race active for POST_RACE_HOLD_HOURS after its estimated
-    finish so Sunday night / Monday morning widgets still show final race results.
-    If the entire season is over, returns the last round of the season.
+    Rolls over to the next Grand Prix on Monday (00:00 UTC after Sunday's race finishes,
+    with a 2-hour post-finish safety buffer). If the entire season is over, returns the
+    last round of the season.
     """
     if not weekends:
         raise ValueError("Cannot select active weekend from empty schedule")
 
-    hold = timedelta(hours=POST_RACE_HOLD_HOURS)
     for w in weekends:
         race_sess = next((s for s in w.sessions if s.key == "RACE"), None)
         if race_sess:
@@ -48,7 +61,7 @@ def select_active_weekend(weekends: list[RaceWeekend], now: datetime) -> RaceWee
         else:
             end_dt = parse_utc(f"{w.date_end}T16:00:00Z")
 
-        if end_dt is None or now < (end_dt + hold):
+        if end_dt is None or now < _monday_rollover_utc(end_dt):
             return w
 
     return weekends[-1]

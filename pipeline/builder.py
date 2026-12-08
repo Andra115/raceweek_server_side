@@ -558,6 +558,85 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def _build_previous_race_summary(
+    http: F1HttpClient,
+    weekends: list[RaceWeekend],
+    active: RaceWeekend,
+    prev_current: dict[str, Any] | None,
+    by_code: dict[str, DriverMeta],
+    by_number: dict[int, DriverMeta],
+    now: datetime,
+) -> dict[str, Any] | None:
+    """Provide the immediately preceding round's session top-3 results so widgets can
+    keep displaying them from Monday until Day 1 of the next race weekend."""
+    if active.round <= 1:
+        return None
+    prev_round_num = active.round - 1
+    prev_weekend = next((w for w in weekends if w.round == prev_round_num), None)
+    if prev_weekend is None:
+        return None
+
+    # 1. Fast path: we just rolled over from Round N-1 -> capture its sessions directly from prev_current!
+    if (
+        isinstance(prev_current, dict)
+        and prev_current.get("season") == active.season
+        and prev_current.get("round") == prev_round_num
+        and prev_current.get("sessions")
+    ):
+        sessions_out = [
+            {
+                "key": s.get("key", ""),
+                "label": s.get("label", s.get("key", "")),
+                "top3": (s.get("top3") or (s.get("results") or [])[:3]),
+            }
+            for s in prev_current["sessions"]
+            if isinstance(s, dict)
+        ]
+        if any(s["top3"] for s in sessions_out):
+            return {
+                "season": active.season,
+                "round": prev_round_num,
+                "raceName": prev_current.get("raceName", prev_weekend.race_name),
+                "sessions": sessions_out,
+            }
+
+    # 2. Already on Round N and prev_current already carries valid previousRace for Round N-1 -> reuse it!
+    if isinstance(prev_current, dict):
+        cached_prev = prev_current.get("previousRace")
+        if (
+            isinstance(cached_prev, dict)
+            and cached_prev.get("season") == active.season
+            and cached_prev.get("round") == prev_round_num
+            and cached_prev.get("sessions")
+            and any(s.get("top3") for s in cached_prev["sessions"] if isinstance(s, dict))
+        ):
+            return cached_prev
+
+    # 3. Cold-start backfill: only run if active round hasn't started Day 1 yet
+    active_start_dt = parse_utc(f"{active.date_start}T00:00:00Z")
+    if active_start_dt is not None and now >= active_start_dt:
+        return None
+
+    dummy_warnings: list[str] = []
+    _populate_active_session_results(http, prev_weekend, by_code, by_number, now, dummy_warnings)
+    sessions_out = [
+        {
+            "key": s.key,
+            "label": s.label,
+            "top3": [r.to_dict() for r in s.results[:3]],
+        }
+        for s in prev_weekend.sessions
+    ]
+    if any(s["top3"] for s in sessions_out):
+        return {
+            "season": active.season,
+            "round": prev_round_num,
+            "raceName": prev_weekend.race_name,
+            "sessions": sessions_out,
+        }
+    return None
+
+
 def build_site(
     output_dir: Path,
     *,
@@ -590,6 +669,11 @@ def build_site(
         # 4. Populate active race session results via priority waterfall
         session_sources = _populate_active_session_results(
             http, active, by_code, by_number, now, warnings
+        )
+
+        # Preserve previous round's top-3 so widgets can show them Mon -> Day 1 of next weekend
+        previous_race_summary = _build_previous_race_summary(
+            http, weekends, active, prev_current, by_code, by_number, now
         )
 
         # Ensure every session without results has up-to-date time status
@@ -677,6 +761,7 @@ def build_site(
             "dateEnd": active.date_end,
             "nextRefreshHintSeconds": compute_next_refresh_hint_seconds(active, now),
             "sessions": [s.to_dict() for s in active.sessions],
+            "previousRace": previous_race_summary,
         }
 
         season_payload: dict[str, Any] = {

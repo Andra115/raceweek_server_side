@@ -1,0 +1,120 @@
+name: Update F1 Data & Deploy Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      force_deploy:
+        description: "Deploy to Pages even if dataHash is unchanged"
+        required: false
+        default: "true"
+        type: string
+      season:
+        description: "Optional season override (leave empty for current year)"
+        required: false
+        default: ""
+        type: string
+  schedule:
+    # Built-in fallback schedules (external cron-job.org can trigger workflow_dispatch for exact timing)
+    - cron: "*/15 * * * 5,6,0" # Every 15 mins Fri-Sun (race weekends)
+    - cron: "0 */6 * * 1-4"    # Every 6 hours Mon-Thu
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      should_deploy: ${{ steps.check_diff.outputs.should_deploy }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build static F1 JSON site
+        env:
+          F1_PAGES_BASE_URL: "https://andra115.github.io/raceweek_server_side"
+        run: |
+          if [ -n "${{ github.event.inputs.season }}" ]; then
+            python -m pipeline.builder --output _site --season "${{ github.event.inputs.season }}"
+          else
+            python -m pipeline.builder --output _site
+          fi
+
+      - name: Check if data changed since last deploy
+        id: check_diff
+        shell: python
+        run: |
+          import json, os, urllib.request
+          from pathlib import Path
+
+          event = os.environ.get("GITHUB_EVENT_NAME", "")
+          force = os.environ.get("FORCE_DEPLOY", "false").lower() == "true"
+
+          new_meta = json.loads(Path("_site/v1/meta.json").read_text(encoding="utf-8"))
+          new_hash = new_meta.get("dataHash", "")
+
+          old_hash = ""
+          try:
+              req = urllib.request.Request(
+                  "https://andra115.github.io/raceweek_server_side/v1/meta.json",
+                  headers={"User-Agent": "RaceweekF1Pipeline/1.0"},
+              )
+              with urllib.request.urlopen(req, timeout=10) as resp:
+                  old_meta = json.loads(resp.read().decode("utf-8"))
+                  old_hash = old_meta.get("dataHash", "")
+          except Exception:
+              old_hash = ""
+
+          should_deploy = (
+              event == "push"
+              or force
+              or not old_hash
+              or new_hash != old_hash
+          )
+          print(f"old_hash={old_hash!r} new_hash={new_hash!r} should_deploy={should_deploy}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"should_deploy={'true' if should_deploy else 'false'}\n")
+        env:
+          FORCE_DEPLOY: ${{ github.event.inputs.force_deploy || 'false' }}
+
+      - name: Setup Pages
+        if: steps.check_diff.outputs.should_deploy == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        if: steps.check_diff.outputs.should_deploy == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.should_deploy == 'true'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
